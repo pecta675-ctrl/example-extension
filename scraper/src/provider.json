@@ -1,0 +1,17 @@
+{
+  "id": "jkanime",
+  "name": "JkAnime",
+  "base": "https://jkanime.net",
+  "search": [
+    "/directorio?q={query}"
+  ],
+  "pages": [
+    "/"
+  ],
+  "hosts": [
+    "jkanime.net",
+    "nika.playmudos.com",
+    "cdn.jkdesa.com"
+  ],
+  "urlTemplate": "https://jkanime.net/{value}"
+}
