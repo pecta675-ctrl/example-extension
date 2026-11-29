@@ -1,0 +1,20 @@
+{
+  "id": "watchanimeworld",
+  "name": "WatchAnimeWorld",
+  "base": "https://watchanimeworld.one",
+  "search": [
+    "/?s={query}"
+  ],
+  "pages": [
+    "/episode/",
+    "/series/"
+  ],
+  "hosts": [
+    "watchanimeworld.one",
+    "play.zephyrix.org"
+  ],
+  "mediaKeys": [
+    "securedlink",
+    "videosource"
+  ]
+}
