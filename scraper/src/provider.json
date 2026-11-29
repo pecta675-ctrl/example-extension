@@ -1,0 +1,22 @@
+{
+  "id": "animeonline",
+  "name": "AnimeOnline",
+  "base": "https://ver2.animeonline.ninja",
+  "search": [
+    "/?s={query}"
+  ],
+  "pages": [
+    "/online/",
+    "/episodio/"
+  ],
+  "hosts": [
+    "ver2.animeonline.ninja",
+    "ww4.animeonline.ninja",
+    "gupload.site",
+    "uqload.vc",
+    "streamtape.com",
+    "mp4upload.com"
+  ],
+  "derive": "/data/e/",
+  "deriveUrl": "https://gupload.site/data/e/hls/{value}/720p.m3u8"
+}
