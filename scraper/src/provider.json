@@ -1,0 +1,16 @@
+{
+  "id": "verani",
+  "name": "VerAnime",
+  "base": "https://verani.me",
+  "search": [
+    "/?s={query}"
+  ],
+  "pages": [
+    "/"
+  ],
+  "hosts": [
+    "verani.me",
+    "player.zilla-networks.com"
+  ],
+  "urlTemplate": "https://verani.me/{value}/"
+}
