@@ -1,0 +1,16 @@
+{
+  "id": "aniwaves",
+  "name": "Aniwave",
+  "base": "https://aniwaves.tv",
+  "search": [
+    "/filter?keyword={query}"
+  ],
+  "pages": [
+    "/watch/"
+  ],
+  "hosts": [
+    "aniwaves.tv",
+    "play.vhscdn.to"
+  ],
+  "urlTemplate": "https://aniwaves.tv/watch/{value}"
+}
