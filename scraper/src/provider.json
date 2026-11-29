@@ -1,0 +1,16 @@
+{
+  "id": "latanime",
+  "name": "Latanime",
+  "base": "https://latanime.org",
+  "search": [
+    "/?s={query}"
+  ],
+  "pages": [
+    "/ver/",
+    "-episodio-"
+  ],
+  "hosts": [
+    "latanime.org",
+    "mp4upload.com"
+  ]
+}
