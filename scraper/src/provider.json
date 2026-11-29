@@ -1,0 +1,20 @@
+{
+  "id": "animesalt",
+  "name": "AnimeSalt",
+  "base": "https://animesalt.cx",
+  "search": [
+    "/?s={query}"
+  ],
+  "pages": [
+    "/series/",
+    "-episode-"
+  ],
+  "hosts": [
+    "animesalt.cx",
+    "ravok.buzz"
+  ],
+  "mediaKeys": [
+    "videosource",
+    "securedlink"
+  ]
+}
