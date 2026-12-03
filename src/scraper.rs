@@ -698,3 +698,16 @@ mod tests {
         assert!(streams(r#"<video src="https://cdn.example/candyai/ad.mp4"></video>"#, "https://example.org/", &Json::Null).is_empty());
     }
 }
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
+    servers(query)
+        .into_iter()
+        .map(|server| crate::ServerV2 {
+            name: server.name,
+            dub: server.dub,
+            headers: server.headers,
+            streams: server.streams,
+            language: None,
+            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
+        })
+        .collect()
+}
