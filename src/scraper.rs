@@ -387,3 +387,16 @@ mod tests {
         assert!(iframe_sources(html)[0].contains("player.ok.example"));
     }
 }
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
+    servers(query)
+        .into_iter()
+        .map(|server| crate::ServerV2 {
+            name: server.name,
+            dub: server.dub,
+            headers: server.headers,
+            streams: server.streams,
+            language: None,
+            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
+        })
+        .collect()
+}
