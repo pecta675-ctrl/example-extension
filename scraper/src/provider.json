@@ -1,12 +1,8 @@
 {
-  "id": "gotaku",
-  "name": "Gotaku",
-  "base": "https://gotaku.to",
-  "search": ["/api/v1/titles?q={query}"],
-  "pages": [],
-  "hosts": ["gotaku.to", "gotakuplay.nl"],
-  "jsonLinks": ["url"],
-  "urlTemplate": "https://gotaku.to{value}?ep={ep}",
-  "matchTitle": false,
-  "strict": true
+  "id": "uniquestream",
+  "name": "UniqueStream",
+  "base": "https://anime.uniquestream.net",
+  "search": ["/api/v1/search?query={query}"],
+  "pages": ["/watch/", "/series/"],
+  "hosts": ["anime.uniquestream.net", "get3.mediacache.cc", "get4.mediacache.cc", "media.uniquestream.net"]
 }
