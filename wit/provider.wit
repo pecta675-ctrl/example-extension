@@ -7,6 +7,8 @@ interface types {
         titles: list<string>,
         episode: f64,
         dub: bool,
+        language: option<string>,
+        fallback-language: option<string>,
     }
 
     record media-stream {
@@ -22,31 +24,18 @@ interface types {
         streams: list<media-stream>,
     }
 
-    record provider-info {
-        name: string,
-        hosts: list<string>,
-    }
-
-    record subtitle {
-        url: string,
-        lang: string,
-        label: option<string>,
-        default: bool,
-    }
-
-    record media-stream-v2 {
-        url: string,
-        quality: option<string>,
-        format: string,
-        language: option<string>,
-        subtitles: list<subtitle>,
-    }
-
     record server-v2 {
         name: string,
         dub: bool,
         headers: list<tuple<string, string>>,
-        streams: list<media-stream-v2>,
+        streams: list<media-stream>,
+        language: option<string>,
+        audio-kind: option<string>,
+    }
+
+    record provider-info {
+        name: string,
+        hosts: list<string>,
     }
 
     record request {
@@ -74,7 +63,7 @@ interface host {
 }
 
 world provider {
-    use types.{query, server, provider-info, server-v2};
+    use types.{query, server, server-v2, provider-info};
 
     import host;
     export info: func() -> provider-info;

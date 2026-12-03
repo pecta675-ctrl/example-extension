@@ -1,7 +1,7 @@
 wit_bindgen::generate!({ path: "wit", world: "provider" });
 
 use anilili::provider::host;
-use anilili::provider::types::{MediaStream, MediaStreamV2, Request, Subtitle};
+use anilili::provider::types::{MediaStream, Request};
 mod scraper;
 
 struct Component;

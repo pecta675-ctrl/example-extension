@@ -1,7 +1,7 @@
 #![allow(non_upper_case_globals)]
 
 use super::anilili::provider::types::Response;
-use super::{host, MediaStream, MediaStreamV2, ProviderInfo, Query, Request, Server, ServerV2, Subtitle};
+use super::{host, MediaStream, ProviderInfo, Query, Request, Server, ServerV2};
 
 const BASE: &str = "https://kototv.to";
 const PLAYER: &str = "https://player.kototv.to";
@@ -154,31 +154,10 @@ fn payload(html: &str) -> Option<String> {
     deobfuscate(&body[..end])
 }
 
-fn audio_stream(id: &str, kind: &str) -> Option<(String, Vec<Subtitle>)> {
+fn audio_stream(id: &str, kind: &str) -> Option<String> {
     let page = load(&format!("{PLAYER}/embed/{id}/{kind}"), &format!("{BASE}/"));
     let decoded = payload(&page)?;
-    let src = field(&decoded, "src").filter(|src| src.contains(".m3u8") || src.contains(".mp4"))?;
-    Some((src, subtitles(&decoded)))
-}
-
-fn subtitles(json: &str) -> Vec<Subtitle> {
-    let Some(start) = json.find("\"subtitles\"") else { return Vec::new() };
-    let rest = &json[start..];
-    let Some(open) = rest.find('[') else { return Vec::new() };
-    let Some(close) = rest[open..].find(']') else { return Vec::new() };
-    let body = &rest[open + 1..open + close];
-    let mut out = Vec::new();
-    for chunk in body.split("},{") {
-        let text = chunk.trim().trim_start_matches('{').trim_end_matches('}');
-        let Some(url) = field(text, "src").filter(|url| url.contains(".vtt") || url.contains(".srt")) else { continue };
-        out.push(Subtitle {
-            url,
-            lang: field(text, "lang").unwrap_or_default(),
-            label: field(text, "label"),
-            default: text.contains("\"default\":true"),
-        });
-    }
-    out
+    field(&decoded, "src").filter(|src| src.contains(".m3u8") || src.contains(".mp4"))
 }
 
 pub fn info() -> ProviderInfo {
@@ -215,8 +194,11 @@ pub fn servers_v2(query: &Query) -> Vec<ServerV2> {
         let Some(id) = embed_id(&page) else { continue };
 
         let mut out = Vec::new();
-        for (kind, dub, label, language) in [("sub", false, "Sub", "ja"), ("dub", true, "Dub", "en")] {
-            let Some((url, tracks)) = audio_stream(&id, kind) else { continue };
+        for (kind, dub, label, language, audio) in [("sub", false, "Sub", "ja", "original"), ("dub", true, "Dub", "en", "dub")] {
+            let Some(url) = audio_stream(&id, kind) else {
+                host::log(&format!("kototv: missing {kind} player url"));
+                continue;
+            };
             out.push(ServerV2 {
                 name: format!("KotoTV [{label}]"),
                 dub,
@@ -225,13 +207,9 @@ pub fn servers_v2(query: &Query) -> Vec<ServerV2> {
                     ("Referer".into(), format!("{PLAYER}/")),
                     ("Origin".into(), PLAYER.into()),
                 ],
-                streams: vec![MediaStreamV2 {
-                    quality: None,
-                    format: "hls".into(),
-                    url,
-                    language: Some(language.into()),
-                    subtitles: tracks,
-                }],
+                streams: vec![MediaStream { quality: None, format: "hls".into(), url }],
+                language: Some(language.into()),
+                audio_kind: Some(audio.into()),
             });
         }
         if !out.is_empty() {
@@ -289,19 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn subtitles_are_parsed_from_payload() {
-        let json = r#"{"src":"https://x/master.m3u8","subtitles":[{"lang":"en","label":"English","default":true,"src":"https://x/eng.vtt"},{"lang":"es","label":"Spanish","default":false,"src":"https://x/spa.vtt"}]}"#;
-        let tracks = subtitles(json);
-        assert_eq!(tracks.len(), 2);
-        assert_eq!(tracks[0].lang, "en");
-        assert_eq!(tracks[0].label.as_deref(), Some("English"));
-        assert!(tracks[0].default);
-        assert!(!tracks[1].default);
-    }
-
-    #[test]
-    fn non_subtitle_sources_are_ignored() {
-        let json = r#"{"subtitles":[{"lang":"en","src":"https://x/thumb.jpg"}]}"#;
-        assert!(subtitles(json).is_empty());
+    fn subtitle_tracks_do_not_break_decoding() {
+        let json = r#"{"src":"https://x/master.m3u8","subtitles":[{"lang":"en","src":"https://x/eng.vtt"}]}"#;
+        assert_eq!(field(json, "src").as_deref(), Some("https://x/master.m3u8"));
     }
 }
