@@ -754,7 +754,7 @@ mod tests {
     fn embed_template_builds_watch_target() {
         let config = Parser::value(r#"{"jsonLinks":["url"],"embedTemplate":"https://gotaku.to{value}?ep={ep}"}"#);
         let html = r#"{"data":[{"url":"/title/on8z1b","name":"Naruto"}]}"#;
-        let query = Query { anilist_id: 20, mal_id: None, titles: vec!["Naruto".into()], episode: 3.0, dub: false };
+        let query = Query { anilist_id: 20, mal_id: None, titles: vec!["Naruto".into()], episode: 3.0, dub: false, language: None, fallback_language: None };
         assert_eq!(embed_target(html, &config, &query).as_deref(), Some("https://gotaku.to/title/on8z1b?ep=3"));
     }
 
