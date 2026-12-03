@@ -739,3 +739,16 @@ mod tests {
         assert_eq!(embed_target(html, &config, &query).as_deref(), Some("https://gotaku.to/title/on8z1b?ep=3"));
     }
 }
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
+    servers(query)
+        .into_iter()
+        .map(|server| crate::ServerV2 {
+            name: server.name,
+            dub: server.dub,
+            headers: server.headers,
+            streams: server.streams,
+            language: None,
+            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
+        })
+        .collect()
+}
