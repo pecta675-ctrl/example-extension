@@ -228,3 +228,16 @@ mod tests {
         assert_eq!(episode_page(html, &["One Punch Man".to_string()], 5.0), None);
     }
 }
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
+    servers(query)
+        .into_iter()
+        .map(|server| crate::ServerV2 {
+            name: server.name,
+            dub: server.dub,
+            headers: server.headers,
+            streams: server.streams,
+            language: None,
+            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
+        })
+        .collect()
+}
