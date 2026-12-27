@@ -125,11 +125,13 @@ fn episode_url(html: &str, episode: f64) -> Option<String> {
 }
 
 fn dub_config(html: &str) -> Option<(String, Vec<(String, String, String)>)> {
-    let marker = html.find("var CONFIG")?;
+    let marker = ["var CONFIG", "const CONFIG", "let CONFIG", "window.CONFIG"]
+        .iter().filter_map(|key| html.find(key)).min()?;
     let start = html[marker..].find('{')? + marker;
-    let end = html[start..].find("};")? + start;
+    let tail = html[start..].split("</script>").next()?;
+    let end = start + tail.rfind('}')? + 1;
     let config = &html[start..end];
-    let prefix = field(config, "prefix").unwrap_or_else(|| player.to_string());
+    let prefix = field(config, "prefix").unwrap_or_else(|| player.to_string()).replace("\\/", "/");
     let ready = flat_object(config, "ready");
     let langs = lang_names(config);
     let mut out = Vec::new();
@@ -174,9 +176,10 @@ fn pair(body: &str, from: usize) -> Option<(String, String, usize)> {
     let name = body[quote + 1..key_end].to_string();
     let colon = body[key_end..].find(':')? + key_end;
     let value = body[colon + 1..].trim_start();
+    let value_start = body.len() - value.len();
     let inner = value.strip_prefix('"')?;
     let end = inner.find('"')?;
-    Some((name, inner[..end].to_string(), colon + 1 + (value.len() - inner.len()) + end + 1))
+    Some((name, inner[..end].to_string(), value_start + end + 2))
 }
 
 fn lang_names(source: &str) -> Vec<(String, String)> {
@@ -214,8 +217,10 @@ fn format_of(url: &str) -> &'static str {
     if url.contains(".m3u8") { "hls" } else if url.contains(".mp4") { "mp4" } else { "embed" }
 }
 
-fn server(name: String, dub: bool, streams: Vec<MediaStream>, referer: &str) -> Server {
-    Server {
+fn server(name: String, dub: bool, streams: Vec<MediaStream>, referer: &str) -> crate::ServerV2 {
+    crate::ServerV2 {
+        language: None,
+        audio_kind: Some(if dub { "dub" } else { "original" }.into()),
         name,
         dub,
         headers: vec![
@@ -237,7 +242,32 @@ pub fn info() -> ProviderInfo {
     }
 }
 
-pub fn servers(query: &Query) -> Vec<Server> {
+fn tracks(prefix: &str, entries: Vec<(String, String, String)>, page: &str) -> Vec<crate::ServerV2> {
+    let mut out = Vec::new();
+    for (code, name, id) in entries {
+        if id.trim().is_empty() || !prefix.starts_with("https://") { continue; }
+        let language = match code.trim().to_ascii_lowercase().as_str() {
+            "hin" | "hi" => Some("hi"),
+            "tam" | "ta" => Some("ta"),
+            "tel" | "te" => Some("te"),
+            "ben" | "bn" => Some("bn"),
+            "mal" | "ml" => Some("ml"),
+            "eng" | "en" => Some("en"),
+            "jpn" | "ja" => Some("ja"),
+            _ => None,
+        };
+        let url = format!("{prefix}{}", id.trim());
+        let dub = !matches!(language, Some("en" | "ja"));
+        let stream = MediaStream { format: format_of(&url).into(), url, quality: None };
+        let mut track = server(format!("WatchAnimeWorld [{name}]"), dub, vec![stream], page);
+        track.language = language.map(str::to_owned);
+        out.push(track);
+    }
+    out.sort_by(|a, b| (a.dub, &a.language).cmp(&(b.dub, &b.language)));
+    out
+}
+
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
     let titles: Vec<String> = query.titles.iter().filter(|title| !normalize(title).is_empty()).take(3).cloned().collect();
     for title in &titles {
         let html = load(&format!("{base}/?s={}", encode(title)), &format!("{base}/"));
@@ -250,12 +280,7 @@ pub fn servers(query: &Query) -> Vec<Server> {
         if let Some(id) = dub_player_id(&episode) {
             let dubs = load(&format!("{base}/dub-player/t/{id}/"), &page);
             if let Some((prefix, entries)) = dub_config(&dubs) {
-                for (code, name, player_id) in entries {
-                    let url = format!("{prefix}{player_id}");
-                    let dub = code != "eng" && code != "jpn";
-                    let label = format!("WatchAnimeWorld [{name}]");
-                    out.push(server(label, dub, vec![MediaStream { url, quality: None, format: format_of(&prefix).into() }], &page));
-                }
+                out = tracks(&prefix, entries, &page);
             }
         }
 
@@ -364,6 +389,18 @@ mod tests {
     }
 
     #[test]
+    fn spaced_config_preserves_the_actual_track_language_and_skips_empty_urls() {
+        let html = r#"<script>const CONFIG = {"prefix":"https:\/\/player.abyssplayer.com\/","ready":{"tam": "a", "eng": "b", "hin": "c", "tel": "", "jpn": "d"}}</script>"#;
+        let (prefix, entries) = dub_config(html).unwrap();
+        let tracks = tracks(&prefix, entries, base);
+        assert_eq!(tracks.iter().map(|t| t.language.as_deref()).collect::<Vec<_>>(),
+                   vec![Some("en"), Some("ja"), Some("hi"), Some("ta")]);
+        assert_eq!(tracks[2].streams[0].url, "https://player.abyssplayer.com/c");
+        assert!(!tracks[1].dub);
+        assert!(tracks[2].dub);
+    }
+
+    #[test]
     fn series_slug_prefers_title_match() {
         let html = r#"<a href="https://watchanimeworld.one/series/one-piece/">x</a><a href="https://watchanimeworld.one/series/naruto-shippuden/">y</a>"#;
         assert_eq!(series_slug(html, &["Naruto Shippuden".to_string()]), Some("naruto-shippuden".to_string()));
@@ -387,16 +424,12 @@ mod tests {
         assert!(iframe_sources(html)[0].contains("player.ok.example"));
     }
 }
-pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
-    servers(query)
-        .into_iter()
-        .map(|server| crate::ServerV2 {
-            name: server.name,
-            dub: server.dub,
-            headers: server.headers,
-            streams: server.streams,
-            language: None,
-            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
-        })
-        .collect()
+
+pub fn servers(query: &Query) -> Vec<Server> {
+    servers_v2(query).into_iter().map(|track| Server {
+        name: track.name,
+        dub: track.dub,
+        headers: track.headers,
+        streams: track.streams,
+    }).collect()
 }
