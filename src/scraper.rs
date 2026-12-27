@@ -134,7 +134,7 @@ pub fn info() -> ProviderInfo {
     }
 }
 
-pub fn servers(query: &Query) -> Vec<Server> {
+pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
     let titles: Vec<String> = query.titles.iter().filter(|title| !normalize(title).is_empty()).take(3).cloned().collect();
     for title in &titles {
         let search = load(&format!("{BASE}/search?q={}", encode(title)), &format!("{BASE}/"));
@@ -144,22 +144,7 @@ pub fn servers(query: &Query) -> Vec<Server> {
         let page = load(&watch, &format!("{BASE}/anime/{slug}"));
         let Some((owner, episode)) = player_parts(&page) else { continue };
 
-        let mut out = Vec::new();
-        for (kind, flag, language) in [("sub", false, "ja"), ("dub", true, "en")] {
-            let url = edge_url(&owner, &episode, kind);
-            out.push(Server {
-                name: format!("AniHost [{}]", if kind == "sub" { "Sub" } else { "Dub" }),
-                dub: flag,
-                headers: vec![
-                    ("User-Agent".into(), useragent().into()),
-                    ("Referer".into(), format!("{BASE}/")),
-                    ("Origin".into(), BASE.into()),
-                    ("X-Audio".into(), language.into()),
-                ],
-                streams: vec![MediaStream { url, quality: None, format: "hls".into() }],
-            });
-        }
-        return out;
+        return tracks(&owner, &episode);
     }
     host::log("anihost: no matching episode or playable source");
     Vec::new()
@@ -180,6 +165,16 @@ fn encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exposes_languages_as_track_metadata() {
+        let tracks = tracks("sample", "1");
+        assert_eq!(tracks[0].language.as_deref(), Some("ja"));
+        assert!(!tracks[0].dub);
+        assert_eq!(tracks[1].language.as_deref(), Some("en"));
+        assert!(tracks[1].dub);
+        assert!(tracks.iter().all(|t| t.headers.iter().all(|(name, _)| name != "X-Audio")));
+    }
 
     #[test]
     fn player_parts_split_owner_and_episode() {
@@ -204,16 +199,32 @@ mod tests {
         assert_eq!(series_slug(html, &["Naruto".to_string()]), Some("naruto-20".to_string()));
     }
 }
-pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
-    servers(query)
-        .into_iter()
-        .map(|server| crate::ServerV2 {
-            name: server.name,
-            dub: server.dub,
-            headers: server.headers,
-            streams: server.streams,
-            language: None,
-            audio_kind: Some(if server.dub { "dub" } else { "original" }.to_string()),
-        })
-        .collect()
+
+fn tracks(owner: &str, episode: &str) -> Vec<crate::ServerV2> {
+    let mut out = Vec::new();
+    for (kind, flag, language) in [("sub", false, "ja"), ("dub", true, "en")] {
+        let url = edge_url(owner, episode, kind);
+        out.push(crate::ServerV2 {
+            language: Some(language.into()),
+            audio_kind: Some(if flag { "dub" } else { "original" }.into()),
+            name: format!("AniHost [{}]", if kind == "sub" { "Sub" } else { "Dub" }),
+            dub: flag,
+            headers: vec![
+                ("User-Agent".into(), useragent().into()),
+                ("Referer".into(), format!("{BASE}/")),
+                ("Origin".into(), BASE.into()),
+            ],
+            streams: vec![MediaStream { url, quality: None, format: "hls".into() }],
+        });
+    }
+    out
+}
+
+pub fn servers(query: &Query) -> Vec<Server> {
+    servers_v2(query).into_iter().map(|track| Server {
+        name: track.name,
+        dub: track.dub,
+        headers: track.headers,
+        streams: track.streams,
+    }).collect()
 }
