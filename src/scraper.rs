@@ -37,17 +37,16 @@ fn get(url: &str, referer: &str) -> String {
     accepted(host::browser_fetch(BASE, &req)).or_else(|| accepted(host::http(&req))).unwrap_or_default()
 }
 
+use serde_json::Value;
+
 fn field(source: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let start = source.find(&needle)? + needle.len();
-    let rest = &source[start..];
-    let colon = rest.find(':')? + 1;
-    let value = rest[colon..].trim_start();
-    let quote = value.chars().next().filter(|char| *char == '"')?;
-    let body = &value[1..];
-    let end = body.find(quote)?;
-    let text = body[..end].replace("\\/", "/");
-    (text != "null" && !text.is_empty()).then_some(text)
+    let doc: Value = serde_json::from_str(source).ok()?;
+    let value = doc.get(key).or_else(|| doc.get("hls")?.get(key))?;
+    match value {
+        Value::String(text) if !text.trim().is_empty() && text != "null" => Some(text.clone()),
+        Value::Number(n) if key == "content_id" => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 fn normalize(value: &str) -> Vec<String> {
@@ -70,39 +69,26 @@ fn similarity(value: &str, title: &str) -> f64 {
 }
 
 fn objects(source: &str, key: &str) -> Vec<String> {
-    let needle = format!("\"{key}\"");
-    let Some(start) = source.find(&needle) else { return Vec::new() };
-    let rest = &source[start..];
-    let Some(open) = rest.find('[') else { return Vec::new() };
-    let Some(close) = rest[open..].rfind(']') else { return Vec::new() };
-    let body = &rest[open + 1..open + close];
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut current = String::new();
-    for char in body.chars() {
-        match char {
-            '{' => {
-                depth += 1;
-                if depth == 1 {
-                    current.clear();
-                }
-                current.push(char);
-            }
-            '}' => {
-                depth -= 1;
-                current.push(char);
-                if depth == 0 {
-                    out.push(current.clone());
-                }
-            }
-            _ => {
-                if depth > 0 {
-                    current.push(char);
-                }
-            }
+    let Ok(doc) = serde_json::from_str::<Value>(source) else { return vec![]; };
+    let items = doc.get(key).or_else(|| doc.get("data")?.get(key));
+    items.and_then(Value::as_array).into_iter().flatten()
+        .filter(|item| item.is_object()).map(Value::to_string).collect()
+}
+
+fn match_episode(source: &str, episode: f64) -> Option<String> {
+    let doc: Value = serde_json::from_str(source).ok()?;
+    let list = doc.get("episodes").or_else(|| doc.get("data")?.get("episodes"))
+        .or_else(|| doc.get("data")).unwrap_or(&doc).as_array()?;
+    list.iter().find_map(|entry| {
+        let number = entry.get("episode_number")?;
+        let number = number.as_f64().or_else(|| number.as_str()?.parse().ok())?;
+        if number != episode { return None; }
+        match entry.get("content_id")? {
+            Value::String(id) if !id.is_empty() => Some(id.clone()),
+            Value::Number(id) => Some(id.to_string()),
+            _ => None,
         }
-    }
-    out
+    })
 }
 
 fn pick_series(json: &str, titles: &[String]) -> Option<String> {
@@ -122,13 +108,7 @@ fn episode_id(series: &str, episode: f64) -> Option<String> {
     for season in objects(series, "seasons") {
         let Some(season_id) = field(&season, "content_id") else { continue };
         let list = get(&format!("{API}/season/{season_id}/episodes"), &format!("{BASE}/"));
-        for entry in objects(&list, "content_id") {
-            if field(&entry, "episode_number").and_then(|value| value.parse::<f64>().ok()) == Some(episode) {
-                if let Some(id) = field(&entry, "content_id") {
-                    return Some(id);
-                }
-            }
-        }
+        if let Some(id) = match_episode(&list, episode) { return Some(id); }
     }
     None
 }
@@ -183,6 +163,12 @@ fn resolve(query: &Query) -> Vec<ServerV2> {
         } else {
             get(&format!("{API}/episode/{episode}/media/dash/{locale}"), &format!("{BASE}/watch/{episode}/"))
         };
+        // A Japanese fallback must never be advertised as an English dub.
+        let reported = field(&media, "locale").unwrap_or(locale);
+        let language = reported.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+        if !matches!(language.as_str(), "ja" | "en") || (language == "en") != query.dub {
+            return Vec::new();
+        }
         let Some(url) = field(&media, "playlist") else {
             host::log("uniquestream: media payload has no playlist");
             continue;
@@ -202,7 +188,7 @@ fn resolve(query: &Query) -> Vec<ServerV2> {
                 ("Accept".into(), "application/vnd.apple.mpegurl,*/*".into()),
             ],
             streams: vec![MediaStream { url, quality: None, format: "hls".into() }],
-            language: Some(if query.dub { "en".into() } else { "ja".into() }),
+            language: Some(language),
             audio_kind: Some(if query.dub { "dub".into() } else { "original".into() }),
         }];
     }
@@ -225,6 +211,22 @@ fn encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_arrays_preserve_numbers_and_do_not_scan_other_lists() {
+        let data = r#"{"episodes":[{"episode_number":"1","content_id":"a"},{"episode_number":2.5,"content_id":17}],"trailers":[{"episode_number":3,"content_id":"wrong"}]}"#;
+        assert_eq!(match_episode(data, 1.0).as_deref(), Some("a"));
+        assert_eq!(match_episode(data, 2.5).as_deref(), Some("17"));
+        assert_eq!(match_episode(data, 3.0), None);
+        assert_eq!(match_episode(r#"[{"episode_number":18,"content_id":"x"}]"#, 18.0).as_deref(), Some("x"));
+        assert_eq!(objects(data, "episodes").len(), 2);
+    }
+
+    #[test]
+    fn playlist_decodes_json_escapes_once() {
+        let data = r#"{"hls":{"playlist":"https:\/\/cdn.example\/video.m3u8?a=1\u0026b=2%2F3"}}"#;
+        assert_eq!(field(data, "playlist").as_deref(), Some("https://cdn.example/video.m3u8?a=1&b=2%2F3"));
+    }
 
     #[test]
     fn series_id_is_picked_by_title() {
