@@ -76,17 +76,20 @@ fn episode_of(url: &str) -> Option<u32> {
     let marker = "-episode-";
     let start = lower.find(marker)? + marker.len();
     let rest = &lower[start..];
-    let end = rest.find(|char: char| !char.is_ascii_digit())?;
+    let end = rest.find(|char: char| !char.is_ascii_digit()).unwrap_or(rest.len());
     (end > 0).then(|| rest[..end].parse().ok()).flatten()
 }
 
-fn episode_page(html: &str, titles: &[String], episode: f64) -> Option<String> {
+fn episode_page(html: &str, titles: &[String], episode: f64, dub: bool) -> Option<String> {
+    if !episode.is_finite() || episode.fract() != 0.0 || episode <= 0.0 { return None; }
     let target = episode as u32;
     let mut best: Option<(f64, String)> = None;
     for href in hrefs(html) {
         if !href.contains("-episode-") || episode_of(&href) != Some(target) {
             continue;
         }
+        let path = href.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+        if (dub && path.contains("-subbed")) || (!dub && path.contains("-dubbed")) { continue; }
         let score = titles.iter().map(|title| similarity(&href, title)).fold(0.0f64, f64::max);
         if score >= 0.5 && best.as_ref().is_none_or(|(current, _)| score > *current) {
             best = Some((score, href));
@@ -95,13 +98,17 @@ fn episode_page(html: &str, titles: &[String], episode: f64) -> Option<String> {
     best.map(|(_, href)| if href.starts_with("http") { href } else { format!("{BASE}{href}") })
 }
 
-fn base64(value: &str) -> Vec<u8> {
+fn base64(value: &str) -> Option<Vec<u8>> {
+    if value.len() > 16384 { return None; }
+    let raw = value.trim_end_matches('=');
+    if value.len() - raw.len() > 2 || (value != raw && value.len() % 4 != 0) { return None; }
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::new();
     let mut acc = 0u32;
     let mut bits = 0u32;
-    for byte in value.bytes() {
-        let Some(index) = alphabet.iter().position(|item| *item == byte) else { continue };
+    for byte in raw.bytes() {
+        let byte = match byte { b'-' => b'+', b'_' => b'/', _ => byte };
+        let index = alphabet.iter().position(|item| *item == byte)?;
         acc = (acc << 6) | index as u32;
         bits += 6;
         if bits >= 8 {
@@ -109,35 +116,41 @@ fn base64(value: &str) -> Vec<u8> {
             out.push((acc >> bits) as u8);
         }
     }
-    out
+    if bits == 6 || acc & ((1 << bits) - 1) != 0 { return None; }
+    Some(out)
 }
 
 fn decode_hash(value: &str) -> Option<String> {
-    let decoded = String::from_utf8_lossy(&base64(value)).into_owned();
+    let decoded = String::from_utf8(base64(value)?).ok()?;
+    if decoded.chars().any(char::is_whitespace) || decoded.chars().any(char::is_control) { return None; }
     (decoded.starts_with("http://") || decoded.starts_with("https://")).then_some(decoded)
 }
 
 fn server_hash(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
-    let marker = "data-hash=\"";
-    let start = lower.find(marker)? + marker.len();
-    let Some(end) = html[start..].find('"') else { return None };
-    let value = html[start..start + end].trim();
-    decode_hash(value)
+    for (pos, _) in lower.match_indices("data-hash") {
+        let Some(value) = html[pos + 9..].trim_start().strip_prefix('=') else { continue };
+        let value = value.trim_start();
+        let Some(quote @ ('\'' | '"')) = value.chars().next() else { continue };
+        if let Some((raw, _)) = value[1..].split_once(quote) {
+            if let Some(url) = decode_hash(raw.trim()) { return Some(url); }
+        }
+    }
+    None
 }
 
 fn media(html: &str) -> Option<String> {
     for marker in [".m3u8", ".mp4"] {
-        if let Some(position) = html.find(marker) {
+        for (position, _) in html.match_indices(marker) {
             let start = html[..position].rfind(['"', '\'', ' ']).map(|index| index + 1).unwrap_or(0);
             let mut end = position + marker.len();
             let bytes = html.as_bytes();
             while end < bytes.len() && !matches!(bytes[end], b'"' | b'\'' | b'<' | b'>' | b' ' | b'\n' | b'\r') {
                 end += 1;
             }
-            let url = &html[start..end];
-            if url.starts_with("http") {
-                return Some(url.to_string());
+            let url = html[start..end].replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&");
+            if url.starts_with("https://") || url.starts_with("http://") {
+                return Some(url);
             }
         }
     }
@@ -155,7 +168,7 @@ pub fn servers(query: &Query) -> Vec<Server> {
     let titles: Vec<String> = query.titles.iter().filter(|title| !normalize(title).is_empty()).take(3).cloned().collect();
     for title in &titles {
         let search = load(&format!("{BASE}/?s={}", encode(title)), &format!("{BASE}/"));
-        let Some(page) = episode_page(&search, &titles, query.episode) else { continue };
+        let Some(page) = episode_page(&search, &titles, query.episode, query.dub) else { continue };
         let episode = load(&page, &format!("{BASE}/"));
         let Some(player) = server_hash(&episode) else { continue };
 
@@ -165,7 +178,7 @@ pub fn servers(query: &Query) -> Vec<Server> {
             url,
             quality: None,
         });
-        let streams = stream.unwrap_or(MediaStream { url: player.clone(), quality: None, format: "embed".into() });
+        let Some(streams) = stream else { continue };
 
         return vec![Server {
             name: "AniWatch".into(),
@@ -206,6 +219,21 @@ mod tests {
     }
 
     #[test]
+    fn skips_invalid_hash_and_accepts_url_safe_unpadded_values() {
+        let html = r#"<li data-hash="!bad"></li><li data-hash = 'aHR0cHM6Ly9teS4xYW5pbWUuc2l0ZS9pbmRleC5waHA_YWN0aW9uPXBsYXk'></li>"#;
+        assert_eq!(server_hash(html).as_deref(), Some("https://my.1anime.site/index.php?action=play"));
+        assert_eq!(decode_hash("aHR0cHM6Ly9leGFtcGxlLm9yZy9w!"), None);
+    }
+
+    #[test]
+    fn preserves_signed_parameters_and_does_not_relabel_sub_as_dub() {
+        let html = r#"<a href="/naruto-episode-5-english-subbed/">x</a>"#;
+        assert_eq!(episode_page(html, &["Naruto".to_string()], 5.0, true), None);
+        assert_eq!(media(r#"".m3u8" "https:\/\/media.example\/a.m3u8?a=1\u0026b=2""#).as_deref(),
+                   Some("https://media.example/a.m3u8?a=1&b=2"));
+    }
+
+    #[test]
     fn server_hash_is_extracted_from_episode_page() {
         let html = r#"<li data-hash="aHR0cHM6Ly9leGFtcGxlLm9yZy9w" data-server-name="x"></li>"#;
         assert_eq!(server_hash(html).as_deref(), Some("https://example.org/p"));
@@ -225,7 +253,7 @@ mod tests {
     #[test]
     fn episode_page_requires_title_match() {
         let html = r#"<a href="/other-show-episode-5-english-subbed/">x</a>"#;
-        assert_eq!(episode_page(html, &["One Punch Man".to_string()], 5.0), None);
+        assert_eq!(episode_page(html, &["One Punch Man".to_string()], 5.0, false), None);
     }
 }
 pub fn servers_v2(query: &Query) -> Vec<crate::ServerV2> {
